@@ -1,4 +1,4 @@
-name: "CI: build and test"
+name: "CI/CD"
 
 on:
   pull_request:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   test:
+    name: Check Quality gates
     runs-on: ubuntu-latest
     env:
       CATALOG_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/catalog_test
