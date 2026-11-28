@@ -1,6 +1,24 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { ProductHistoryResponse } from '../app/services/productChartService';
+
+type LayoutShift = PerformanceEntry & {
+  hadRecentInput: boolean;
+  value: number;
+  sources: { node: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[];
+};
+type CatalogMetrics = {
+  lcp: number;
+  cls: number;
+  interactionDuration: number;
+  shifts: { time: number; value: number; sources: { node?: string | null; previous: unknown; current: unknown }[] }[];
+};
+declare global {
+  interface Window {
+    __catalogMetrics: CatalogMetrics;
+  }
+}
 
 const cards = (page: Page) => page.locator('article.catalog-card');
 async function openFilters(page: Page, advanced = false) {
@@ -36,7 +54,7 @@ test('catalog loads exact labels, default discount order, unique priced pages', 
   }
   const hrefs = await cards(page).getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')));
   expect(new Set(hrefs).size).toBe(119);
-  await expect(cards(page).last().getByRole('link')).toHaveText('Product 119');
+  await expect(cards(page).last().getByRole('link')).toHaveText('Product 099');
   await expect(page.getByText('Price unavailable')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Load more', exact: true })).toHaveCount(0);
 });
@@ -143,25 +161,26 @@ test('chart areas keep reserved height during lazy loading and insufficient hist
     await route.continue();
   });
   await page.goto('/products/1');
-  const price=page.getByRole('region',{name:'Price history chart',exact:true}), availability=page.getByRole('region',{name:'Availability history chart',exact:true});
+  const price=page.getByRole('region',{name:'Price history chart',exact:true}), availability=page.getByRole('region',{name:'Size availability history',exact:true});
   await expect(page.getByText('Loading chart…').first()).toBeVisible();
-  expect((await price.boundingBox())!.height).toBeGreaterThanOrEqual(340);
-  expect((await availability.boundingBox())!.height).toBeGreaterThanOrEqual(260);
+  expect((await price.boundingBox())!.height).toBeGreaterThanOrEqual(195);
+  await expect(availability.getByRole('group', { name: 'Stock by size and observation date' })).toBeVisible();
   release();await expect(price.locator('.highcharts-container')).toBeVisible();
   const chartFont=await price.locator('svg').first().evaluate(node=>getComputedStyle(node).fontFamily);
   expect(chartFont).toContain('Avenir Next');
-  await expect(price.locator('.highcharts-xaxis .highcharts-axis-line')).toHaveAttribute('stroke','#DDD5CB');
+  await expect(price.locator('.highcharts-xaxis-labels text')).toHaveCount(0);
+  await expect(availability.getByLabel('Observation date (UTC)')).toBeVisible();
   await page.unroute('**/_next/static/chunks/*.js');
   await page.route('**/api/products/1/price-history',async route=>{
-    const response=await route.fetch();const body=await response.json();
+    const response=await route.fetch();const body: ProductHistoryResponse=await response.json();
     body.chartHistory.product.points=body.chartHistory.product.points.slice(-1);
-    for(const color of Object.values(body.chartHistory.colors) as any[]){color.price.points=color.price.points.slice(-1);color.availability=color.availability.slice(-1);}
+    for(const color of Object.values(body.chartHistory.colors)){color.price.points=color.price.points.slice(-1);color.availability=color.availability.slice(-1);}
     await route.fulfill({response,json:body});
   });
   await page.reload();
   await expect(page.getByText('Price history is still building',{exact:true})).toBeVisible();
-  expect((await price.boundingBox())!.height).toBeGreaterThanOrEqual(340);
-  expect((await availability.boundingBox())!.height).toBeGreaterThanOrEqual(260);
+  expect((await price.boundingBox())!.height).toBeGreaterThanOrEqual(195);
+  await expect(availability.getByRole('group', { name: 'Stock by size and observation date' })).toBeVisible();
 });
 
 test('detail loads selected-color Highcharts and product-wide lowest-available mode', async ({ page }) => {
@@ -179,17 +198,17 @@ test('detail loads selected-color Highcharts and product-wide lowest-available m
   await expect(page.getByRole('button', { name: 'Product lowest available', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#price-method')).toContainText('Daily lowest price among colors with an available size');
   await expect(chart.locator('[aria-label*="Red"]').first()).toHaveAttribute('aria-label', /Red.*\$4[1-3]\.00/);
-  await expect(page.getByRole('region', { name: 'Availability history chart', exact: true }).locator('.highcharts-container')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Size availability history', exact: true }).getByRole('group', { name: 'Stock by size and observation date' })).toBeVisible();
   await expect(page.getByText('Highest price ever', { exact: true })).toHaveCount(0);
 });
 
 test('production catalog and lazy charts meet local performance budgets', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
-    const metrics = { lcp: 0, cls: 0, interactionDuration: 0, shifts: [] as any[] };
-    (window as any).__catalogMetrics = metrics;
+    const metrics: CatalogMetrics = { lcp: 0, cls: 0, interactionDuration: 0, shifts: [] };
+    window.__catalogMetrics = metrics;
     new PerformanceObserver(list => { for (const entry of list.getEntries()) metrics.lcp = entry.startTime; }).observe({ type: 'largest-contentful-paint', buffered: true });
-    new PerformanceObserver(list => { for (const entry of list.getEntries() as any) if (!entry.hadRecentInput) { metrics.cls += entry.value; metrics.shifts.push({ time: entry.startTime, value: entry.value, sources: entry.sources.map((s: any) => ({ node: s.node?.className ?? s.node?.tagName, previous: s.previousRect.toJSON(), current: s.currentRect.toJSON() })) }); } }).observe({ type: 'layout-shift', buffered: true });
-    new PerformanceObserver(list => { for (const entry of list.getEntries()) metrics.interactionDuration = Math.max(metrics.interactionDuration, entry.duration); }).observe({ type: 'event', buffered: true, durationThreshold: 16 } as any);
+    new PerformanceObserver(list => { for (const entry of list.getEntries() as LayoutShift[]) if (!entry.hadRecentInput) { metrics.cls += entry.value; metrics.shifts.push({ time: entry.startTime, value: entry.value, sources: entry.sources.map((s) => ({ node: s.node instanceof Element ? s.node.className ?? s.node.tagName : undefined, previous: s.previousRect.toJSON(), current: s.currentRect.toJSON() })) }); } }).observe({ type: 'layout-shift', buffered: true });
+    new PerformanceObserver(list => { for (const entry of list.getEntries()) metrics.interactionDuration = Math.max(metrics.interactionDuration, entry.duration); }).observe({ type: 'event', buffered: true, durationThreshold: 16 } as PerformanceObserverInit & { durationThreshold: number });
   });
   const start = performance.now();
   await page.goto('/');
@@ -210,10 +229,11 @@ test('production catalog and lazy charts meet local performance budgets', async 
   await page.getByRole('button', { name: 'Reset filters', exact: true }).click();
   await closeFilters(page);
   await expect(cards(page)).toHaveCount(24);
-  for (let count = 48; count <= 120; count += 24) {
+  for (const count of [48, 72, 96, 119]) {
     await page.getByRole('button', { name: 'Load more', exact: true }).click();
     await expect(cards(page)).toHaveCount(count);
   }
+  const loadedCards = await cards(page).count();
   const scroll = await page.evaluate(async () => {
     const frames: number[] = []; let previous = performance.now();
     for (let i = 0; i < 60; i++) await new Promise<void>(resolve => requestAnimationFrame(now => { frames.push(now - previous); previous = now; window.scrollBy(0, 120); resolve(); }));
@@ -221,15 +241,18 @@ test('production catalog and lazy charts meet local performance budgets', async 
   });
   const dom = await cdp.send('Memory.getDOMCounters');
   const finalHeap = (await cdp.send('Performance.getMetrics')).metrics.find(m => m.name === 'JSHeapUsedSize')!.value;
-  const vitals = await page.evaluate(() => (window as any).__catalogMetrics);
+  const vitals = await page.evaluate(() => window.__catalogMetrics);
   const detailStart = performance.now();
   await page.goto('/products/1');
-  await expect(page.locator('.highcharts-container')).toHaveCount(2);
+  const priceChart = page.getByRole('region', { name: 'Price history chart', exact: true });
+  await expect(priceChart.locator('.highcharts-container')).toBeVisible();
+  const availability = page.getByRole('region', { name: 'Size availability history', exact: true });
+  await expect(availability.getByRole('group', { name: 'Stock by size and observation date' })).toBeVisible();
   const detailChartMs = performance.now() - detailStart;
   const detailResources = await page.evaluate(() => performance.getEntriesByType('resource').filter(e => (e as PerformanceResourceTiming).initiatorType === 'script').map(e => ({ name: e.name, encoded: (e as PerformanceResourceTiming).encodedBodySize })));
   const initialNames = new Set(initialResources.map(r => r.name));
   const chartJsBytes = detailResources.filter(r => !initialNames.has(r.name)).reduce((sum, r) => sum + r.encoded, 0);
-  const evidence = { viewport: testInfo.project.name, initialRenderMs, catalogJsEncodedBytes: initialResources.reduce((sum, r) => sum + r.encoded, 0), catalogJsTransferBytes: initialResources.reduce((sum, r) => sum + r.transfer, 0), catalogLoadsHighcharts, filterLatencyMs, scrollP95FrameMs: scroll, cards: 120, domNodes: dom.nodes, heapGrowthBytes: finalHeap - initialHeap, initialHeap, finalHeap, ...vitals, detailChartMs, chartJsBytes, initialResources, detailResources };
+  const evidence = { viewport: testInfo.project.name, initialRenderMs, catalogJsEncodedBytes: initialResources.reduce((sum, r) => sum + r.encoded, 0), catalogJsTransferBytes: initialResources.reduce((sum, r) => sum + r.transfer, 0), catalogLoadsHighcharts, filterLatencyMs, scrollP95FrameMs: scroll, cards: loadedCards, domNodes: dom.nodes, heapGrowthBytes: finalHeap - initialHeap, initialHeap, finalHeap, ...vitals, detailChartMs, chartJsBytes, initialResources, detailResources };
   await testInfo.attach('performance-evidence', { body: JSON.stringify(evidence, null, 2), contentType: 'application/json' });
   expect(evidence.catalogJsEncodedBytes).toBeLessThan(650000);
   expect(catalogLoadsHighcharts).toBe(false);

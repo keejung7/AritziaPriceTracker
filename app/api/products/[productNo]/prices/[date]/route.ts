@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { formatProductPriceForDate } from "../../../../../services/priceHistoryService";
 
-const { getProductPriceForDate } = require("../../../../../../db/queries");
+import { getProductPriceForDate } from "../../../../../../db/queries";
 
 export async function GET(
   request: NextRequest,

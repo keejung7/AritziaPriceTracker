@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-const { validateTestDatabaseUrl } = require('./tests/helpers/catalogTestDatabase');
+import { validateTestDatabaseUrl } from './tests/helpers/catalogTestDatabase';
 const database = validateTestDatabaseUrl();
 
 export default defineConfig({
