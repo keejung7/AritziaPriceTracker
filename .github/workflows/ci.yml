@@ -1,4 +1,4 @@
-name: "CI: build and test"
+name: "CI/CD"
 
 on:
   pull_request:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   test:
+    name: Quality gates
     runs-on: ubuntu-latest
     env:
       CATALOG_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/catalog_test
@@ -35,17 +36,28 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - run: npm ci
+      - name: Install dependencies
+        run: npm ci
+
       - name: Run ESLint
         run: npm run lint
-      - id: jest
+
+      - name: Unit Tests
+        id: jest
         run: npm test -- --json --outputFile="$RUNNER_TEMP/jest-results.json"
+
       - name: Run database integration tests
         id: db
         run: npm run test:db -- --json --outputFile="$RUNNER_TEMP/db-results.json"
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium
-      - id: playwright
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Chromium and system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        id: playwright
         run: npm run test:e2e
 
       - name: Summarize test results
@@ -79,3 +91,49 @@ jobs:
           const table = rows.map(row => '| ' + row.map(value => value ?? '—').join(' | ') + ' |').join('\n');
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## Test results\n\n' + table + '\n');
           NODE
+
+  deploy:
+    name: Deploy to Vercel production
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel
+
+      - name: Pull Vercel production settings
+        run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build Vercel production artifacts
+        run: vercel build --prod --token="$VERCEL_TOKEN"
+
+      - name: Stage prebuilt production artifacts
+        id: stage
+        run: |
+          url=$(vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN")
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+
+      - name: Install Chromium and system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Smoke-test staged deployment
+        env:
+          SMOKE_BASE_URL: ${{ steps.stage.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: npm run test:smoke
+
+      - name: Promote staged deployment
+        env:
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.url }}
+        run: vercel promote "$DEPLOYMENT_URL" --yes --token="$VERCEL_TOKEN"
