@@ -30,6 +30,7 @@
     "test:db": "jest --runInBand --watchman=false --testMatch='**/*.integration.test.js'",
     "typecheck": "next typegen && tsc -p tsconfig.test.json --noEmit",
     "test:e2e": "playwright test",
+    "test:smoke": "playwright test --config=playwright.smoke.config.ts",
     "profile:catalog": "node scripts/diagnostics/profile_catalog_queries.js"
   },
   "devDependencies": {
