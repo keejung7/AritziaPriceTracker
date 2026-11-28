@@ -1,6 +1,24 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { ProductHistoryResponse } from '../app/services/productChartService';
+
+type LayoutShift = PerformanceEntry & {
+  hadRecentInput: boolean;
+  value: number;
+  sources: { node: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[];
+};
+type CatalogMetrics = {
+  lcp: number;
+  cls: number;
+  interactionDuration: number;
+  shifts: { time: number; value: number; sources: { node?: string | null; previous: unknown; current: unknown }[] }[];
+};
+declare global {
+  interface Window {
+    __catalogMetrics: CatalogMetrics;
+  }
+}
 
 const cards = (page: Page) => page.locator('article.catalog-card');
 async function openFilters(page: Page, advanced = false) {
@@ -154,9 +172,9 @@ test('chart areas keep reserved height during lazy loading and insufficient hist
   await expect(availability.getByLabel('Observation date (UTC)')).toBeVisible();
   await page.unroute('**/_next/static/chunks/*.js');
   await page.route('**/api/products/1/price-history',async route=>{
-    const response=await route.fetch();const body=await response.json();
+    const response=await route.fetch();const body: ProductHistoryResponse=await response.json();
     body.chartHistory.product.points=body.chartHistory.product.points.slice(-1);
-    for(const color of Object.values(body.chartHistory.colors) as any[]){color.price.points=color.price.points.slice(-1);color.availability=color.availability.slice(-1);}
+    for(const color of Object.values(body.chartHistory.colors)){color.price.points=color.price.points.slice(-1);color.availability=color.availability.slice(-1);}
     await route.fulfill({response,json:body});
   });
   await page.reload();
@@ -186,11 +204,11 @@ test('detail loads selected-color Highcharts and product-wide lowest-available m
 
 test('production catalog and lazy charts meet local performance budgets', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
-    const metrics = { lcp: 0, cls: 0, interactionDuration: 0, shifts: [] as any[] };
-    (window as any).__catalogMetrics = metrics;
+    const metrics: CatalogMetrics = { lcp: 0, cls: 0, interactionDuration: 0, shifts: [] };
+    window.__catalogMetrics = metrics;
     new PerformanceObserver(list => { for (const entry of list.getEntries()) metrics.lcp = entry.startTime; }).observe({ type: 'largest-contentful-paint', buffered: true });
-    new PerformanceObserver(list => { for (const entry of list.getEntries() as any) if (!entry.hadRecentInput) { metrics.cls += entry.value; metrics.shifts.push({ time: entry.startTime, value: entry.value, sources: entry.sources.map((s: any) => ({ node: s.node?.className ?? s.node?.tagName, previous: s.previousRect.toJSON(), current: s.currentRect.toJSON() })) }); } }).observe({ type: 'layout-shift', buffered: true });
-    new PerformanceObserver(list => { for (const entry of list.getEntries()) metrics.interactionDuration = Math.max(metrics.interactionDuration, entry.duration); }).observe({ type: 'event', buffered: true, durationThreshold: 16 } as any);
+    new PerformanceObserver(list => { for (const entry of list.getEntries() as LayoutShift[]) if (!entry.hadRecentInput) { metrics.cls += entry.value; metrics.shifts.push({ time: entry.startTime, value: entry.value, sources: entry.sources.map((s) => ({ node: s.node instanceof Element ? s.node.className ?? s.node.tagName : undefined, previous: s.previousRect.toJSON(), current: s.currentRect.toJSON() })) }); } }).observe({ type: 'layout-shift', buffered: true });
+    new PerformanceObserver(list => { for (const entry of list.getEntries()) metrics.interactionDuration = Math.max(metrics.interactionDuration, entry.duration); }).observe({ type: 'event', buffered: true, durationThreshold: 16 } as PerformanceObserverInit & { durationThreshold: number });
   });
   const start = performance.now();
   await page.goto('/');
@@ -223,7 +241,7 @@ test('production catalog and lazy charts meet local performance budgets', async 
   });
   const dom = await cdp.send('Memory.getDOMCounters');
   const finalHeap = (await cdp.send('Performance.getMetrics')).metrics.find(m => m.name === 'JSHeapUsedSize')!.value;
-  const vitals = await page.evaluate(() => (window as any).__catalogMetrics);
+  const vitals = await page.evaluate(() => window.__catalogMetrics);
   const detailStart = performance.now();
   await page.goto('/products/1');
   const priceChart = page.getByRole('region', { name: 'Price history chart', exact: true });

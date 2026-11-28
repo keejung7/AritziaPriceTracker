@@ -42,7 +42,7 @@ function compareSizes(a: string, b: string) {
   const ak=sizeKey(a), bk=sizeKey(b);
   return ak[0]-bk[0] || ak[1]-bk[1] || (ak[0] === 1 ? b.length-a.length : 0) || a.localeCompare(b,'en',{numeric:true}) || (a<b?-1:a>b?1:0);
 }
-export async function getCatalogProducts(query: CatalogQuery, database?: { query: (sql: string, values: unknown[]) => Promise<any> }): Promise<CatalogResponse> {
+export async function getCatalogProducts(query: CatalogQuery, database?: Parameters<typeof queryCatalogProducts>[1]): Promise<CatalogResponse> {
   const result = await queryCatalogProducts(query,database);
   if (!result.snapshot) throw new CatalogError(query.cursor ? 'cursor_expired' : 'catalog_unavailable',query.cursor ? 400 : 503,
     query.cursor ? 'This catalog cursor has expired' : 'The catalog is temporarily unavailable');

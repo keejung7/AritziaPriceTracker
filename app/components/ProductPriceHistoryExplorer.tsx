@@ -36,6 +36,10 @@ function InfoTooltip({ name, description }: { name: string; description: string 
 }
 
 export default function ProductPriceHistoryExplorer({ productNo }: { productNo: string }) {
+  return <ProductPriceHistory key={productNo} productNo={productNo} />;
+}
+
+function ProductPriceHistory({ productNo }: { productNo: string }) {
   const [product, setProduct] = useState<ProductHistoryResponse | null>(null);
   const [selectedColorId, setSelectedColorId] = useState('');
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
@@ -46,16 +50,12 @@ export default function ProductPriceHistoryExplorer({ productNo }: { productNo: 
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    setSelectedSize(null);
-    setActiveDate(null);
-    setOutlook(null);
     fetch(`/predictions/${encodeURIComponent(productNo)}.json`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then((result: PriceOutlook | null) => {
         if (!controller.signal.aborted && result?.colors) setOutlook(result);
       })
       .catch(() => { /* History remains usable when the optional export is unavailable. */ });
-    setLoading(true); setError(null); setMode('selected');
     fetch(`/api/products/${productNo}/price-history`, { signal: controller.signal })
       .then(response => { if (!response.ok) throw new Error(`Price history request failed with ${response.status}`); return response.json(); })
       .then((history: ProductHistoryResponse | null) => { if (!controller.signal.aborted) { setProduct(history); setSelectedColorId(history?.colors[0]?.colorId ?? ''); } })

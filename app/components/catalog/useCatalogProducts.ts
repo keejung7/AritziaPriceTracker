@@ -47,26 +47,31 @@ export function useCatalogProducts(filters: CatalogFiltersState) {
     return params.toString();
   }, [filters]);
 
+  const [previousRequest, setPreviousRequest] = useState({ query, search: filters.search });
+  if (previousRequest.query !== query || previousRequest.search !== filters.search) {
+    setPreviousRequest({ query, search: filters.search });
+    setProducts([]);
+    setTotal(null);
+    // Preserve freshness and filter options during the reload.
+    setNextCursor(null);
+    setError(null);
+    setIsLoading(true);
+    setIsLoadingMore(false);
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     let pending = false;
     let cursor: string | null = null;
     let hasLoaded = false;
-    setProducts([]);
-    setTotal(null);
-    // Keep last-known freshness during a first-page reload so its notice does
-    // not disappear and shift the grid on every filter change.
-    setNextCursor(null);
-    setError(null);
-    setIsLoading(true);
-    setIsLoadingMore(false);
-
-    async function requestPage(requestedCursor: string | null) {
+    async function requestPage(requestedCursor: string | null, initial = false) {
       if (pending || controller.signal.aborted) return;
       pending = true;
-      setError(null);
-      setIsLoading(requestedCursor === null);
-      setIsLoadingMore(requestedCursor !== null);
+      if (!initial) {
+        setError(null);
+        setIsLoading(requestedCursor === null);
+        setIsLoadingMore(requestedCursor !== null);
+      }
       try {
         while (!controller.signal.aborted) {
           const params = new URLSearchParams(query);
@@ -124,9 +129,9 @@ export function useCatalogProducts(filters: CatalogFiltersState) {
     const searchChanged = settledSearch.current !== filters.search;
     const timeout = searchChanged ? setTimeout(() => {
       settledSearch.current = filters.search;
-      void requestPage(null);
+      void requestPage(null, true);
     }, 300) : null;
-    if (!searchChanged) void requestPage(null);
+    if (!searchChanged) void requestPage(null, true);
     return () => {
       if (timeout !== null) clearTimeout(timeout);
       controller.abort();

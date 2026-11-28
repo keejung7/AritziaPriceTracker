@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { formatProductPriceHistory } from "../../../../services/priceHistoryService";
 import { getProductChartHistory } from "../../../../services/productChartService";
 
-const { getProductPriceHistory } = require("../../../../../db/queries");
+import { getProductPriceHistory } from "../../../../../db/queries";
 
 export async function GET(
   request: NextRequest,

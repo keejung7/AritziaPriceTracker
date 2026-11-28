@@ -36,6 +36,8 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - name: Run ESLint
+        run: npm run lint
       - id: jest
         run: npm test -- --json --outputFile="$RUNNER_TEMP/jest-results.json"
       - name: Run database integration tests
