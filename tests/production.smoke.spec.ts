@@ -12,7 +12,11 @@ test('deployed catalog, product detail, and price history load', async ({ page, 
       },
       maxRedirects: 0,
     });
-    expect(response.ok(), 'Vercel automation authentication failed').toBe(true);
+    const status = response.status();
+    const { location, 'set-cookie': cookie } = response.headers();
+    const cookieRedirect = [301, 302, 303, 307, 308].includes(status)
+      && Boolean(cookie && location && new URL(location, origin).origin === origin);
+    expect(response.ok() || cookieRedirect, `Vercel automation authentication failed (HTTP ${status})`).toBe(true);
   }
 
   const price = /\$\s*\d/;
@@ -23,6 +27,7 @@ test('deployed catalog, product detail, and price history load', async ({ page, 
   await test.step('Homepage renders a priced product', async () => {
     const response = await page.goto('/');
     expect(response?.status()).toBe(200);
+    expect(new URL(page.url()).origin, 'Homepage redirected away from the staged deployment').toBe(origin);
     await expect(link).toBeVisible();
     await expect(card.locator('[aria-label="Product starting price"]')).toBeVisible();
   });
