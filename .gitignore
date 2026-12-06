@@ -21,3 +21,5 @@ playwright-report/
 
 # Generated product forecast snapshots
 /public/predictions/
+.vercel
+.env*
