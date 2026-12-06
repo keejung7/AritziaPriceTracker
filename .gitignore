@@ -13,6 +13,10 @@ data/
 
 # secrets
 .env
+/.env.local
+
+# Local Vercel project metadata
+/.vercel/
 
 # Reproducible browser/refresh validation output (keep timestamped run logs)
 test-results/
